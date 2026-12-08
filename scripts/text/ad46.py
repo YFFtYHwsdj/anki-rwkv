@@ -12,7 +12,7 @@ from torch.nn import functional as F
 from scripts.experiment_provenance import process_provenance
 
 from . import batches as b
-from .artifacts import FIRST, FOLDS, PILOT, SEEDS
+from . import FIRST, FOLDS, PILOT, SEEDS
 from .association import inject
 from .batches import first, parameter_sha256
 from .training import evaluate, setup

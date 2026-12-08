@@ -11,8 +11,8 @@ from scipy.special import expit, logit
 from scripts.experiment_provenance import process_provenance
 
 from .ad46 import arms, budgets, root
-from .artifacts import FIRST, PILOT
-from .artifacts import SEEDS as seeds
+from . import FIRST, PILOT
+from . import SEEDS as seeds
 from .association import scaled
 from .metrics import measures, stats
 

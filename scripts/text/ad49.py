@@ -12,8 +12,8 @@ from scipy.special import expit, logit
 from scripts.experiment_provenance import process_provenance
 
 from . import batches as b
-from .artifacts import PILOT
-from .artifacts import SEEDS as seeds
+from . import PILOT
+from . import SEEDS as seeds
 from .association import evidence, scaled
 from .batches import behavior, first, predict
 from .metrics import measures, stats

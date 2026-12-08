@@ -15,11 +15,11 @@ from . import batches
 from .association import curves, recall, split, scaled
 from .metrics import auc_influence
 from .text_long_model import Capture
-from .artifacts import FOLDS, SEEDS
+from . import FOLDS, SEEDS
 from collections import Counter, defaultdict
 from pathlib import Path
 from hashlib import sha256
-from .artifacts import PILOT
+from . import PILOT
 
 out = PILOT / "ad50-language"
 data = Path("data/text-data/anki-language-learning")

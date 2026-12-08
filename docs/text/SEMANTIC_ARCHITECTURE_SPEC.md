@@ -91,7 +91,7 @@ Development thresholds are first LL ≤0.609100 and repeat LL ≤0.366500. R50 p
 
 Use `data/text-data/mps-env/bin/python`, local release weights and the [text-pilot cache](../../artifacts/text-pilot/). The [launcher](../../scripts/text/run.sh) defaults to checks. Scoring and replay checks write only to temporary directories.
 
-- `bash scripts/text/run.sh check` runs the [core benchmarks](../../scripts/text/check_core.py) and [formula and history regressions](../../scripts/text/check_legacy.py).
+- `bash scripts/text/run.sh check` runs the [core, history, encoder and cached-score tests](../../scripts/text/check_core.py) including the [SEM01 device screen](SEM01_DEVICE_EMBEDDINGS.md).
 - `bash scripts/text/run.sh ad17` compares 18 channels using the AD23 design matrix and independent AD26 cache. Load the historical readouts for three seeds and compare both heads prediction by prediction on the original AD17 KARL and XES panels. [QA reproduction](../../scripts/text/ad17_qa.py)
 - `bash scripts/text/run.sh score` recomputes AD46 scores, adjusted intervals and thresholds. `bash scripts/text/run.sh ad46 /tmp/ad46-new` trains R50 in a fresh directory across three folds and three seeds and scores it alongside archived controls. For a single run use `data/text-data/mps-env/bin/python -m scripts.text.ad46 2 R50 2041 --output /tmp/ad46-single`.
 - `bash scripts/text/run.sh ad49` replays the original AD39 panel using nine archived checkpoints each for AD46 R50 and AD48 C. Compare every prediction with AD49. AD48 C serves only as a frozen control.

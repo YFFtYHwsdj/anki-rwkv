@@ -5,7 +5,7 @@ import hashlib
 import numpy as np
 import torch
 
-from .artifacts import KARL
+from . import KARL
 from .text_long_model import LongTextRWKV
 
 

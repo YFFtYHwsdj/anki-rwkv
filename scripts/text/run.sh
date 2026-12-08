@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 py=data/text-data/mps-env/bin/python
 case "${1:-check}" in
-  check) "$py" -m unittest -v scripts.text.check_core scripts.text.check_legacy ;;
+  check) "$py" -m unittest -v scripts.text.check_core ;;
   ad17) "$py" -m scripts.text.ad17_qa ;;
   ad46)
     # Use a fresh directory. Scoring reads other arms from the original panel.

@@ -4,7 +4,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from .artifacts import FOLDS, PILOT, SEEDS
+from . import FOLDS, PILOT, SEEDS
 
 
 def panel(domain, fold, split):

@@ -7,7 +7,7 @@ import torch
 
 from . import batches as b
 from .ad17_qa import panel, verify
-from .artifacts import KARL
+from . import KARL
 from .batches import first
 
 
