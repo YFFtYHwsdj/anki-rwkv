@@ -92,5 +92,31 @@ class LockedBenchmarks(unittest.TestCase):
                     np.testing.assert_array_equal(actual[key], ref[key])
 
 
+class Language(unittest.TestCase):
+    def test_history(self):
+        from .ad50 import visible
+
+        t = np.array([1, 2, 3, 4, 5, 6, 6])
+        c = np.array([6, 1, 2, 3, 4, 5, 6])
+        n = np.array([1, 6, 2, 3, 4, 5, 6])
+        x = ["x", "y", "abcdefghijkl", "abcdefghijklm", "other", "tie", "abcdefghijkl"]
+        np.testing.assert_array_equal(visible(t, c, n, x)[-1], [0, 0, 0, 0, 1, 0, 0])
+
+    def test_grades(self):
+        from .ad50 import features
+
+        x = features([(i, 1, i, 1, "x") for i in range(1, 5)])
+        np.testing.assert_array_equal(x[:, 9:13], np.eye(4))
+
+    def test_boundary(self):
+        from .ad50 import visible, clean
+
+        self.assertEqual(clean(["<b>Ａ</b>", "[sound:x]", "&amp; B"]), "a & b")
+        a = np.arange(3)
+        # Four common trigrams out of five, then four out of six.
+        mask = visible(a, a, a, ["abcdefg", "abcdefgh", "abcdef"])
+        np.testing.assert_array_equal(mask[-1], [False, True, False])
+
+
 if __name__ == "__main__":
     unittest.main()

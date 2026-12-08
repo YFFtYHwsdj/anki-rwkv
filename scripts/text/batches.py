@@ -69,9 +69,8 @@ def batches(seq, epoch, seed):
         yield [seq[j] for j in groups[i]]
 
 
-def behavior(s):
+def behavior(s, *, valid=None):
     t = s["time"]
-    f = s["families"]
     rep = s["elapsed"] > 0
     last = {}
     prior = []
@@ -80,7 +79,9 @@ def behavior(s):
         last[c] = i
     before = t < t[prior, None]
     after = t > t[prior, None]
-    valid = (t < t[:, None]) & (f != f[:, None])
+    if valid is None:
+        f = s["families"]
+        valid = (t < t[:, None]) & (f != f[:, None])
     x = np.zeros((len(t), 42), "f")
     for j, view in enumerate([valid, valid & before, valid & after]):
         for g, group in enumerate([~rep, rep]):

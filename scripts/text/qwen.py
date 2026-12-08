@@ -23,7 +23,7 @@ def normalize(row):
     return vec / n
 
 
-def encode(texts, meta, *, dest, port=18417, batch=24):
+def encode(texts, meta, *, dest, port=18417, batch=24, context=None):
     model = OUT / "qwen.gguf"
     with model.open("rb") as f:
         digest = hashlib.file_digest(f, "sha256").hexdigest()
@@ -51,6 +51,12 @@ def encode(texts, meta, *, dest, port=18417, batch=24):
         "1",
         "--log-disable",
     ]
+    if context:
+        for flag in ("-c", "-b", "-ub"):
+            args[args.index(flag) + 1] = str(context)
+        # llama-server rejects requests exactly as long as its context.
+        # Keep the input and microbatch caps unchanged.
+        args[args.index("-c") + 1] = str(2 * context)
     meta.update(
         args=args, model_sha=digest, revision="69d0e58a13e463cd99a9b83e3f5fee7c10265fab"
     )
@@ -58,7 +64,11 @@ def encode(texts, meta, *, dest, port=18417, batch=24):
     record = dest / "encoding.json"
     if cache.exists():
         old = json.loads(record.read_text())
-        assert all(old[k] == meta[k] for k in ("order", "args", "model_sha"))
+        previous_args = old["args"].copy()
+        if context and previous_args[previous_args.index("-c") + 1] == str(context):
+            previous_args[previous_args.index("-c") + 1] = str(2 * context)
+        assert previous_args == args
+        assert all(old[k] == meta[k] for k in ("order", "model_sha"))
         meta["previous"] = old
         mat = np.load(cache, mmap_mode="r+")
     else:
@@ -89,8 +99,35 @@ def encode(texts, meta, *, dest, port=18417, batch=24):
                 time.sleep(1)
         todo = np.flatnonzero(~np.isclose(np.linalg.norm(mat, axis=1), 1, atol=1e-5))
         start = time.monotonic()
-        for j in range(0, len(todo), batch):
+        j = 0
+        while j < len(todo):
             ids = todo[j : j + batch]
+            if context:
+                # Bound total tokens by UTF-8 bytes for ordinary batches.
+                sizes = np.cumsum([len(texts[i].encode()) + 8 for i in ids])
+                ids = ids[: max(1, int((sizes <= context).sum()))]
+                i = ids[0]
+                if sizes[0] > context:
+
+                    def length(s):
+                        return len(
+                            request(
+                                "/tokenize",
+                                json.dumps(dict(content=s, add_special=True)).encode(),
+                            )["tokens"]
+                        )
+
+                    if length(texts[i]) > context:
+                        lo, hi = 0, len(texts[i])
+                        while hi - lo > 1:
+                            mid = (lo + hi) // 2
+                            if length(texts[i][:mid]) <= context:
+                                lo = mid
+                            else:
+                                hi = mid
+                        texts[i] = texts[i][:lo]
+                        meta.setdefault("truncated", []).append(int(i))
+                        record.write_text(json.dumps(meta, indent=2))
             payload = json.dumps(
                 dict(input=[texts[i] for i in ids], model="local")
             ).encode()
@@ -103,13 +140,14 @@ def encode(texts, meta, *, dest, port=18417, batch=24):
             for row in rows:
                 mat[ids[row["index"]]] = normalize(row["embedding"])
             mat.flush()
-            if j % 480 == 0:
+            if j % 480 < len(ids):
                 print(
                     j + len(ids),
                     len(todo),
                     round(time.monotonic() - start, 1),
                     flush=True,
                 )
+            j += len(ids)
         assert np.allclose(np.linalg.norm(mat, axis=1), 1, atol=1e-5)
         meta["encoded"] = len(todo)
         meta["matrix_sha"] = hashlib.sha256(mat).hexdigest()
