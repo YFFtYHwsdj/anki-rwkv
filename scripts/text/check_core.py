@@ -344,5 +344,40 @@ class Device(unittest.TestCase):
                 record_run(path, dict(sha="different"))
 
 
+class SupportTests(unittest.TestCase):
+    def test_volume(self):
+        x = np.array([0.0, 0.25, 0.5])
+        c = np.arange(3)
+        a = sem01.volume(x, c)
+        np.testing.assert_allclose(a, sem01.volume(x + 2, c))
+        b = sem01.volume(x.repeat(2), c.repeat(2))
+        np.testing.assert_allclose(b[:, 0], 0.5)
+        np.testing.assert_allclose(a[:, 1:3], b[:, 1:3])
+        np.testing.assert_allclose(sem01.volume(x * 0, c)[:, :3], [[1, 3, 0]] * 2)
+        self.assertFalse(sem01.volume(x[:0], c[:0]).any())
+        self.assertTrue((a[:, 2] > 0).all())
+
+    def test_background(self):
+        x, y, r = np.array([[0.1, 0.2, 0.3, 0.4], [0, 1, 1, 0], [0.4, 0.2, 0.5, 0.8]])
+        g = np.array([[1, 1, 0, 0], [0, 0, 1, 1]], float)
+        parts, bg = sem01.decompose(x, y, r, g)
+        np.testing.assert_allclose(bg, [-0.2, -0.3])
+        parts[:, 1:] += bg[:, None]
+        np.testing.assert_allclose(parts, split(x, y, r, g)[0], atol=1e-7)
+
+    def test_derivatives(self):
+        z = np.array([[0.1, -2.0], [2.0, 0.3]])
+        d = np.array([[0.5, 0.2], [-0.3, 0.7]])
+        for lang in (False, True):
+            for t in (0.0, 1.0):
+
+                def f(h):
+                    return sem01.objective(z + t * d + h * d, d, np.array([1, 0]), lang)
+
+                np.testing.assert_allclose(
+                    f(0)[1], (f(1e-5)[0] - f(-1e-5)[0]) / 2e-5, atol=1e-9
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

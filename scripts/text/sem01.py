@@ -598,8 +598,304 @@ def run(name):
     )
 
 
+SUPPORT = PILOT / "sem03-support"
+
+
+def volume(x, c):
+    """Rows are beta 4 and 16. Each card has a fixed text within group."""
+    if not len(x):
+        return np.zeros((2, 5))
+    _, ix, n = np.unique(c, return_index=True, return_counts=True)
+    a = np.exp(np.array([[4.0], [16.0]]) * (x[ix] - x.max()))
+    u = a / a.sum(1, keepdims=True)
+    w = a / (a @ n)[:, None]
+    r = np.maximum(u - 1 / len(ix), 0)
+    if np.ptp(x) == 0:
+        r.fill(0)
+    mass = r.sum(1)
+    event = w**2 @ n
+    return np.column_stack(
+        (
+            event / ((w * n) ** 2).sum(1),
+            1 / (u * u).sum(1),
+            mass**3 / np.maximum((r * r).sum(1), 1e-100),
+            1 / (event * len(c)),
+            w.max(1),
+        )
+    )
+
+
+def decompose(x, y, r, g):
+    w = g / g.sum(1, keepdims=True).clip(1)
+    bg = 4 * (w * r * (y - (w @ y)[:, None])).sum(1)
+    parts = split(x, y, r, g)[0].astype("f").astype(float)
+    parts[:, 1:] -= bg[:, None]
+    return parts, bg
+
+
+def objective(z, d, y, lang):
+    p = expit(z)
+    if lang:
+        m = p.mean(0)
+        return -np.log(np.where(y, m, 1 - m)), (m - y) / (m * (1 - m)) * (
+            p * (1 - p) * d
+        ).mean(0)
+    return -np.log(np.where(y, p, 1 - p)).mean(0), ((p - y) * d).mean(0)
+
+
+PANELS = {"AD46": ["2", "3", "4"], "AD49": ["bucket"], "AD50": ["language"]}
+DIMS = (512, 256, 128)
+
+
+def compression():
+    """Reuse the locked scorer on private copies in this single-process CLI."""
+    import shutil
+
+    global OUT
+    source = OUT
+    names = ["8B", *[f"MRL{d}" for d in DIMS]]
+    try:
+        OUT = SUPPORT
+        for keys in PANELS.values():
+            for k in keys:
+                for f in (k + ".pt", k + ".json", f"8B-{k}.npz"):
+                    shutil.copyfile(source / f, OUT / f)
+                q = embeddings("8B", k)
+                for d in DIMS:
+                    score(k, mrl(q, d), f"MRL{d}")
+        result = summarize(names)
+    finally:
+        OUT = source
+    for panel in result.values():
+        panel["screen"] = {}
+        for head in ("first", "instant", "curve"):
+            for group in panel[head].values():
+                for item in group["metrics"].values():
+                    del item["T80"]
+    return result
+
+
+def threshold(panel, keys):
+    for name in panel["evidence"]:
+        blocks = []
+        rng = np.random.default_rng(20261208)
+        for k in keys:
+            with (
+                np.load(SUPPORT / f"{name}-{k}.npz") as a,
+                np.load(SUPPORT / f"8B-{k}.npz") as b,
+            ):
+                mask = a["new"]
+                ids, i = np.unique(a["u"][mask], return_inverse=True)
+
+                def loss(p):
+                    x = p[:, mask, 1]
+                    return -np.log(np.where(a["y"][mask], x, 1 - x)).mean(0)
+
+                t = 0.05 * loss(a["Off"]) + 0.95 * loss(b["On"]) - loss(a["On"])
+                draws = np.vstack(
+                    (np.arange(len(ids)), rng.choice(len(ids), (10000, len(ids))))
+                )
+                n = np.bincount(i)
+                blocks.append((np.bincount(i, t) / n, n, draws))
+        for mode in ("event", "equal"):
+            den = num = 0
+            for v, n, draw in blocks:
+                w = n if mode == "event" else np.ones(len(n))
+                num = num + (v * w)[draw].sum(1)
+                den = den + w[draw].sum(1)
+            panel["first"][mode]["metrics"][name]["T95"] = ci(num / den)
+        f = panel["first"]["event"]["metrics"][name]
+        panel["screen"][name] = bool(
+            f["R"]
+            and f["R"][0] >= 0.95
+            and f["S"][0] > 0
+            and panel["first"]["equal"]["metrics"][name]["G"][0] > 0
+            and all(
+                panel[h]["event"]["metrics"][name]["D"][0] <= 0.001
+                for h in ("instant", "curve")
+            )
+        )
+
+
+def inspect_rows(rows, q):
+    for s in rows:
+        t, c = s["time"], s["cards"]
+        require(len(set(zip(c, s["texts"]))) == len(set(c)), "card text")
+        matrices = [similarities(s, q)]
+        for d in DIMS:
+            matrices.append(
+                similarities(dict(s, texts=np.arange(len(c))), mrl(q[s["texts"]], d))
+            )
+        for row, i in enumerate(np.flatnonzero(s["score"])):
+            v = np.flatnonzero(
+                s["valid"][i]
+                if "valid" in s
+                else ((t < t[i]) & (s["families"] != s["families"][i]))
+            )
+            _, ix, inv = np.unique(c[v[::-1]], return_index=True, return_inverse=True)
+            j = v[::-1][ix]
+            r = recall(s["pars"], j, t[i] - t[j])[inv[::-1]] if len(j) else np.empty(0)
+            new = s["elapsed"][v] == 0
+            groups = np.stack([new, ~new])
+            x = np.stack([a[row, v] for a in matrices]).astype(float)
+            parts, bg = decompose(
+                x[0], s["labels"][v].astype(float), r, groups.astype(float)
+            )
+            geom = np.full((4, 2, 3), np.nan)
+            stats = np.zeros((2, 2, 5))
+            for g, m in enumerate(groups):
+                if not m.any():
+                    continue
+                a = x[:, m]
+                stats[g] = volume(a[0], c[v[m]])
+                w = np.exp(16 * (a - a.max(1, keepdims=True)))
+                w /= w.sum(1, keepdims=True)
+                geom[:, g] = np.column_stack(
+                    (a.std(1), 1 / ((w * w).sum(1) * a.shape[1]), w.max(1))
+                )
+            yield parts, bg, stats, geom, len(j), groups.sum(1)
+
+
+def diagnose(k):
+    rows, z, gate, new, _ = torch.load(SUPPORT / (k + ".pt"), weights_only=False)
+    parts, bg, stats, geom, hist, size = map(
+        np.array, zip(*inspect_rows(rows, embeddings("8B", k)))
+    )
+    data = dict(
+        parts=parts, bg=bg, stats=stats, geom=geom, hist=hist, size=size, new=new
+    )
+    for name in ["8B", *[f"MRL{d}" for d in DIMS]]:
+        with np.load(SUPPORT / f"{name}-{k}.npz") as a:
+            data[name] = a["e"][0]
+            y = a["y"]
+            data["user"] = a["u"]
+    eb = bg.sum(1) / 3
+    e = data["8B"]
+    np.testing.assert_allclose(parts.mean((1, 2)) + eb, e, atol=1e-12)
+    d = gate * e
+    for head, col in (("instant", 1), ("curve", 0)):
+
+        def evaluate(t, direction):
+            return objective(z[:, :, col] + t * d, direction, y, k == "language")
+
+        off, l0 = evaluate(0, d)
+        on, l1 = evaluate(1, d)
+        unit = evaluate(1, gate)[1]
+        data[head] = np.column_stack(
+            (
+                abs(d).mean(0),
+                on - off,
+                l0,
+                l1,
+                evaluate(0.5, d)[0] - on,
+                eb,
+                abs(eb),
+                unit * eb,
+                objective(z[:, :, col] + gate * eb, d, y, k == "language")[0] - off,
+                unit,
+            )
+        )
+    np.savez(SUPPORT / f"detail-{k}.npz", **data)
+    return data
+
+
+def strata(a, mask, head):
+    from itertools import product
+
+    u = a["user"]
+    x = a[head]
+    out = []
+
+    def record(label, m, channel):
+        if not m.any():
+            return
+        ids, i = np.unique(u[m], return_inverse=True)
+        values = np.column_stack((a["hist"], x[:, :-1], channel))[m]
+        counts = np.bincount(i)
+        avg = np.array([np.bincount(i, v) / counts for v in values.T])
+        out.append(
+            dict(
+                cell=label,
+                n=len(i),
+                users=len(ids),
+                event=values.mean(0).tolist(),
+                equal=avg.mean(1).tolist(),
+            )
+        )
+
+    focused = a["parts"][:, :, 1:] / 6 * x[:, None, None, -1]
+    record("all", mask, focused.sum((1, 2)))
+    for g, b in product(range(2), range(2)):
+        key = ("new", "review")[g] + str((4, 16)[b])
+        m = mask & (a["size"][:, g] > 0)
+        rho, ess, v = a["stats"][:, g, b, :3].T
+        direction = focused[:, g, b]
+        record(key, m, direction)
+        for axis, idx in (
+            ("K", np.digitize(ess, [2, 4, 8])),
+            ("rho", np.digitize(rho, [0.25, 0.5, 0.9], right=True)),
+            ("V", np.digitize(v, [0, 1, 4], right=True)),
+        ):
+            for j in range(4):
+                record(f"{key}/{axis}{j}", m & (idx == j), direction)
+        for j in range(4):
+            h = m & (np.digitize(a["hist"], [16, 64, 256]) == j)
+            for label, sel in (("low", v <= 1), ("high", v > 1)):
+                record(f"{key}/H{j}/{label}", h & sel, direction)
+    return out
+
+
+def support():
+    import resource
+
+    start = time.monotonic()
+    torch.set_num_interop_threads(1)
+    SUPPORT.mkdir(exist_ok=True)
+    result = compression()
+    for panel, keys in PANELS.items():
+        threshold(result[panel], keys)
+    write(SUPPORT / "scores.json", result)
+    mid = time.monotonic()
+    diagnostics = {}
+    for panel, keys in PANELS.items():
+        blocks = [diagnose(k) for k in keys]
+        a = {key: np.concatenate([b[key] for b in blocks]) for key in blocks[0]}
+        diagnostics[panel] = {}
+        for head in ("first", "instant", "curve"):
+            m = a["new"] if head == "first" else ~a["new"]
+            geometry = {}
+            for j, name in enumerate(["8B", *[f"MRL{d}" for d in DIMS]]):
+                x, ref = a[name][m], a["8B"][m]
+                geometry[name] = [
+                    *np.nanmean(a["geom"][m, j], axis=(0, 1)).tolist(),
+                    float(np.corrcoef(x, ref)[0, 1]),
+                    float(np.mean(x * ref < 0)),
+                ]
+            diagnostics[panel][head] = dict(
+                geometry=geometry,
+                rows=strata(a, m, "instant" if head == "first" else head),
+            )
+        print(panel, "diagnosed", flush=True)
+    write(SUPPORT / "diagnostics.json", diagnostics)
+    usage = resource.getrusage(resource.RUSAGE_SELF)
+    write(
+        SUPPORT / "run.json",
+        dict(
+            seconds=time.monotonic() - start,
+            compression=mid - start,
+            cpu=usage.ru_utime + usage.ru_stime,
+            rss=usage.ru_maxrss,
+            threads=torch.get_num_threads(),
+            source=digest(Path(__file__)),
+        ),
+    )
+
+
 if __name__ == "__main__":
     torch.set_num_threads(1)
+    if sys.argv[1:] == ["support"]:
+        support()
+        sys.exit(0)
     if len(sys.argv) == 1:
         assets()
     else:
